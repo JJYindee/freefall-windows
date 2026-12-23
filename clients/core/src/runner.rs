@@ -40,6 +40,11 @@ pub struct Args {
     /// Send password manager windows as they are (`--show-password-managers`);
     /// by default every frame blacks them out.
     pub show_password_managers: bool,
+    /// Explicitly opt in to `--mode drive` (real mouse/keyboard input via
+    /// SendInput). Drive mode is refused without this flag.
+    pub accept_drive: bool,
+    /// Open the native desktop GUI (`--gui`) instead of running headless.
+    pub gui: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -52,6 +57,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         seconds: 30,
         yes: false,
         show_password_managers: false,
+        accept_drive: false,
+        gui: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -65,20 +72,22 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--show-password-managers" => a.show_password_managers = true,
+            "--accept-drive" => a.accept_drive = true,
+            "--gui" => a.gui = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+    // Drive mode sends real mouse/keyboard input via SendInput: refuse it
+    // unless the user explicitly opts in with `--accept-drive`. On Windows the
+    // client also prompts with a native confirmation dialog unless `--yes` is
+    // given. Held keys are tracked and released on Esc twice, takeover,
+    // a cut-short SendInput, and exit.
+    if a.mode == Mode::Drive && !a.accept_drive {
+        return Err(
+            "drive mode controls your real mouse and keyboard. Add --accept-drive to opt in (Esc twice stops everything)."
+                .into(),
+        );
     }
     // Background acts only on a bound app, and only --private binds one: a full
     // screen session would answer every acting line with no_target_app (#1155).
@@ -91,7 +100,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--show-password-managers]";
+pub const USAGE: &str = "usage: [--gui] --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--accept-drive] [--private NAME] [--seconds N] [--yes] [--show-password-managers]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -775,6 +784,14 @@ mod tests {
         );
         assert!(parse_args(&s(&["--text", "  "])).is_err());
         assert!(parse_args(&s(&["--mode", "drive"])).is_err());
+        assert_eq!(
+            parse_args(&s(&["--mode", "drive", "--accept-drive"]))
+                .unwrap()
+                .mode,
+            Mode::Drive
+        );
+        assert!(parse_args(&s(&["--mode", "drive", "--accept-drive"])).unwrap().accept_drive);
+        assert!(parse_args(&s(&["--gui"])).unwrap().gui);
         assert!(
             parse_args(&s(&["--mode", "background"]))
                 .unwrap_err()

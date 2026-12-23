@@ -188,14 +188,28 @@ pub fn typed(text: &str) -> Vec<Typed> {
 /// a line takes at most about 15 s, inside its 30 s wait for the command.
 pub const TYPE_GAP_MS: u64 = 15;
 
-/// Drive mode types one character per SendInput call, with [`TYPE_GAP_MS`]
-/// between characters: each `Unicode` event becomes one event per character
-/// with a pause between them, and `drive` sends each run between pauses as
+/// True for combining marks that attach to the preceding base character:
+/// Thai combining vowels/tone marks (mai han-akat, sara i/ii/ue/uee/u/uu,
+/// phinthu, maitaikhu, tone marks, thanthakhat, nikhahit, yamakkan) and
+/// generic Unicode combining diacritical marks. Keeping them in the same
+/// SendInput call avoids splitting Thai syllables across 15 ms gaps.
+pub fn is_combining_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0E31}'
+            | '\u{0E34}'..='\u{0E3A}'
+            | '\u{0E47}'..='\u{0E4E}'
+            | '\u{0300}'..='\u{036F}'
+    )
+}
+
+/// Drive mode types one grapheme cluster (base character plus any combining
+/// marks such as Thai vowels and tone marks) per SendInput call, with
+/// [`TYPE_GAP_MS`] between clusters: `drive` sends each run between pauses as
 /// its own call. The flags say which sleeps are those pauses (`drive` checks
 /// for a stop there). A character is never split (a surrogate pair stays in
-/// one call), and CR LF stays one Return, as `typed` sends it. Grapheme
-/// clusters of several characters (ZWJ emoji, flags, combining accents) do
-/// go out over several calls.
+/// one call), and CR LF stays one Return, as `typed` sends it. Multi-codepoint
+/// emoji (ZWJ sequences, flags) still go out over several calls.
 pub fn pace_typing(events: &[PlannedEvent]) -> (Vec<PlannedEvent>, Vec<bool>) {
     let mut out = Vec::with_capacity(events.len());
     let mut gap = Vec::with_capacity(events.len());
@@ -206,12 +220,23 @@ pub fn pace_typing(events: &[PlannedEvent]) -> (Vec<PlannedEvent>, Vec<bool>) {
             continue;
         };
         let text = text.replace("\r\n", "\n");
-        for (i, ch) in text.chars().enumerate() {
+        let mut clusters: Vec<String> = Vec::new();
+        for ch in text.chars() {
+            if is_combining_mark(ch)
+                && let Some(prev) = clusters.last_mut()
+                && !matches!(prev.as_str(), "\n" | "\r" | "\t")
+            {
+                prev.push(ch);
+            } else {
+                clusters.push(ch.to_string());
+            }
+        }
+        for (i, cluster) in clusters.into_iter().enumerate() {
             if i > 0 {
                 out.push(PlannedEvent::Sleep { ms: TYPE_GAP_MS });
                 gap.push(true);
             }
-            out.push(PlannedEvent::Unicode { text: ch.to_string() });
+            out.push(PlannedEvent::Unicode { text: cluster });
             gap.push(false);
         }
     }
@@ -1446,5 +1471,21 @@ mod tests {
                 unit(b'c', KEYEVENTF_KEYUP),
             ]
         );
+    }
+
+    #[test]
+    fn pace_typing_groups_thai_combining_marks() {
+        let (paced, gaps) = pace_typing(&[PlannedEvent::Unicode {
+            text: "กี้\nดี".into(),
+        }]);
+        let chunks: Vec<&str> = paced
+            .iter()
+            .filter_map(|e| match e {
+                PlannedEvent::Unicode { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(chunks, vec!["กี้", "\n", "ดี"]);
+        assert_eq!(gaps, vec![false, true, false, true, false]);
     }
 }

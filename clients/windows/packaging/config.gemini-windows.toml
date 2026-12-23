@@ -1,0 +1,20 @@
+# Recommended Freefall configuration for Windows + Google Gemini + Thai
+# Copy to: %USERPROFILE%\.config\freefall\config.toml
+#
+# IMPORTANT: Never put your API key in this file.
+# Set GEMINI_API_KEY in your Windows environment variables instead:
+#   setx GEMINI_API_KEY "your-key-here"
+
+# Fast, cost-effective Gemini model for planning on Windows
+# Other options:
+#   provider = "gemini-computer-use:gemini-4-neon"  (native desktop coordinates)
+#   provider = "gemini-live:gemini-live-1"          (real-time voice + screen)
+provider = "gemini:gemini-2.5-flash"
+
+# Safety checker: "local" runs offline with zero extra API cost.
+# Switch to a hosted decider if you have another provider key configured.
+decider = "local"
+
+# Spoken language for Thai voice commands & planner context ("th", "en", or "" for auto)
+stt_language = "th"
+stt = "gemini:gemini-2.5-flash"

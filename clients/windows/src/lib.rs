@@ -24,6 +24,7 @@
 pub mod background;
 pub mod brain;
 pub mod frame;
+pub mod gui;
 pub mod hooks;
 pub mod keys;
 pub mod uia;
@@ -70,7 +71,9 @@ pub fn main() -> i32 {
         }
     };
     let print = |line: String| println!("{line}");
-    let result = if a.fake {
+    let result = if a.gui {
+        run_gui(&a)
+    } else if a.fake {
         // --fake never starts a brain: it is the Start menu entry's check
         // for one that already answers.
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
@@ -79,6 +82,16 @@ pub fn main() -> i32 {
         run_real(&a, print)
     };
     runner::exit_code(result)
+}
+
+#[cfg(windows)]
+fn run_gui(a: &Args) -> Result<(), String> {
+    win::gui::run_gui(a)
+}
+
+#[cfg(not(windows))]
+fn run_gui(_: &Args) -> Result<(), String> {
+    Err("the native Windows GUI runs on Windows only".into())
 }
 
 /// A real run, with the bundled brain started first when none listens
@@ -134,6 +147,9 @@ pub fn explain(error: String) -> String {
 #[cfg(windows)]
 fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Result<(), String> {
     win::init()?;
+    if a.mode == freefall_client_core::protocol::Mode::Drive && !a.yes {
+        win::confirm_drive(a.private.as_deref())?;
+    }
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
     let monitor = win::monitor::Monitor::start()?;
